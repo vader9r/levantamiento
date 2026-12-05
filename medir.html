@@ -15,136 +15,125 @@ main{max-width:640px;margin:0 auto;padding:14px}
 h1{font-size:20px;margin:4px 0 12px}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
-input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0;flex:1}
 button{font:inherit;font-weight:600;border:1px solid var(--ink);background:transparent;color:var(--ink);border-radius:6px;padding:11px 14px;flex:1}
 button.main{background:var(--acc);border-color:var(--acc);color:#fff;font-size:18px;padding:16px}
 button:disabled{opacity:.5}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.mut{color:var(--mut);font-size:14px}
-.seg{border-top:1px solid var(--line);padding:8px 0;font-variant-numeric:tabular-nums}
-.seg:first-of-type{border-top:0}
 #ar{display:none;position:fixed;inset:0;color:#fff;font-family:system-ui,sans-serif}
 #ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #tap{position:absolute;inset:0;z-index:1}
-#hud{z-index:2;pointer-events:none;position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(20,33,31,.45);font-size:15px}
-#bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px 8px calc(env(safe-area-inset-bottom) + 10px);background:rgba(20,33,31,.45);z-index:3}
-#bar button{color:#fff;border-color:#fff;padding:13px 2px;font-size:14px;background:rgba(20,33,31,.6)}
-#bar #mk{background:var(--acc);border-color:var(--acc);flex:2;font-size:18px}
+#hud{position:absolute;left:0;right:0;top:0;z-index:2;pointer-events:none;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;background:rgba(20,33,31,.45);font-size:15px}
+#bar{position:absolute;left:0;right:0;bottom:0;z-index:3;display:flex;gap:8px;padding:8px 8px calc(env(safe-area-inset-bottom) + 10px);background:rgba(20,33,31,.45)}
+#bar button{color:#fff;border-color:#fff;background:rgba(20,33,31,.6);padding:13px 2px;font-size:14px}
+#bar #us{background:var(--acc);border-color:var(--acc);flex:2;font-size:16px}
 </style>
 </head>
 <body>
 <main>
 <h1>Medir con cámara</h1>
-<div class="row"><button onclick="location.href='index.html'">Volver a topografía</button></div>
-
 <div class="card">
+  <div id="who" class="mut"></div>
   <div id="sup" class="mut">Comprobando compatibilidad…</div>
   <div class="row"><button class="main" id="go" disabled>Iniciar medición</button></div>
-  <div class="mut">Mueve el teléfono despacio frente a la superficie un par de segundos. Luego toca la pantalla justo donde quieres cada punto (esquinas, bordes). No tienes que esperar al aro verde. El botón Marcar pone un punto en el centro y Brillo aclara la imagen.</div>
+  <div class="row"><button id="back">Volver al plano</button></div>
+  <div class="mut">Mueve el teléfono despacio frente a la superficie un par de segundos. Toca la pantalla en un extremo y luego en el otro. Si no hay superficie detectada, el punto sale estimado (~) y la distancia no es confiable.</div>
 </div>
-
 <div class="card" id="res" hidden></div>
-<p class="mut">Precisión esperada: ±1 a 3 cm en distancias cortas (menos de 3 m), peor en distancias largas. Calibra con una referencia conocida y confirma con cinta las medidas críticas de carpintería.</p>
 </main>
 
 <div id="ar">
   <canvas id="ov"></canvas><div id="tap"></div>
   <div id="hud">Mueve el teléfono despacio…</div>
-  <div id="bar"><button id="mk">Marcar</button><button id="bk">Atrás</button><button id="cl">Cerrar</button><button id="br">Brillo</button><button id="ex">Salir</button></div>
+  <div id="bar"><button id="br">Brillo</button><button id="rp">Repetir</button><button id="us">Usar medida</button><button id="ex">Salir</button></div>
 </div>
 
 <script>
 const $=id=>document.getElementById(id);
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
-let K=parseFloat(ls.get('K'))||1,P=[],closed=false;
-try{const m=JSON.parse(ls.get('med')||'null');if(m){P=m.P;closed=m.closed}}catch(e){}
-let session,gl,ref,vs,hitSrc,hit=null,view=null,W=0,H=0,pend=[],lastPl=null,lastDist=1.5,note='',noteT=0;
+const K=parseFloat(ls.get('K'))||1;
+let M=null;try{M=JSON.parse(ls.get('pend')||'null')}catch(e){}
+let session,gl,ref,vs,hitSrc,hit=null,view=null,W=0,H=0,pend=[],lastPl=null,lastDist=1.5,Q=[],note='',noteT=0,use=false,lastHud='',hudT=0,fr=0,fps=0,fT=0;
+const VEIL=[0,.12,.24,.38];let veil=(()=>{const v=ls.get('veil');return v===null?0:(parseInt(v)||0)})();
 const ctx=$('ov').getContext('2d');
 const d3=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 const fmt=d=>d>=1?d.toFixed(3)+' m':(d*100).toFixed(1)+' cm';
-const saveM=()=>ls.set('med',JSON.stringify({P,closed}));
-const segs=()=>{const s=[];for(let i=1;i<P.length;i++)s.push([i-1,i]);if(closed&&P.length>2)s.push([P.length-1,0]);return s};
-const area=()=>{let a=0;for(let i=0;i<P.length;i++){const p=P[i],q=P[(i+1)%P.length];a+=p[0]*q[2]-q[0]*p[2]}return Math.abs(a)/2};
+const say=m=>{note=m;noteT=performance.now()};
+$('who').textContent=M?'Midiendo: '+M.name:'Medición libre (no se guarda en el plano)';
+$('back').onclick=()=>{ls.set('pend','');location.href='plano.html'};
 
-// compatibilidad
 (async()=>{let ok=false;try{ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar')}catch(e){}
- $('sup').innerHTML=ok?'<span class="ok">Tu teléfono es compatible con AR en Chrome.</span>':'<span class="bad">AR no disponible. Revisa: Chrome actualizado, "Servicios de Google Play para RA" instalado y actualizado en Play Store, y abrir esta página por https.</span>';
+ $('sup').innerHTML=ok?'<span class="ok">Tu teléfono es compatible con AR en Chrome.</span>':'<span class="bad">AR no disponible. Revisa: Chrome actualizado, "Servicios de Google Play para RA" instalado y actualizado, y abrir esta página por https.</span>';
  $('go').disabled=!ok})();
 
 // geometría
-const mv=(M,a)=>[0,1,2,3].map(i=>M[i]*a[0]+M[4+i]*a[1]+M[8+i]*a[2]+M[12+i]*a[3]);
+const mv=(m,a)=>[0,1,2,3].map(i=>m[i]*a[0]+m[4+i]*a[1]+m[8+i]*a[2]+m[12+i]*a[3]);
 function pr(v,p){const c=mv(v.projectionMatrix,mv(v.transform.inverse.matrix,[p[0],p[1],p[2],1]));
   if(c[3]<=0)return null;return[(c[0]/c[3]*.5+.5)*W,(1-(c[1]/c[3]*.5+.5))*H]}
-function dirView(v,px,py){const M=v.projectionMatrix,nx=px/W*2-1,ny=1-py/H*2;
-  const x=(nx+M[8])/M[0],y=(ny+M[9])/M[5],l=Math.hypot(x,y,1);return[x/l,y/l,-1/l]}
+function dirView(v,px,py){const m=v.projectionMatrix,nx=px/W*2-1,ny=1-py/H*2;
+  const x=(nx+m[8])/m[0],y=(ny+m[9])/m[5],l=Math.hypot(x,y,1);return[x/l,y/l,-1/l]}
 const rotV=(m,d)=>[m[0]*d[0]+m[4]*d[1]+m[8]*d[2],m[1]*d[0]+m[5]*d[1]+m[9]*d[2],m[2]*d[0]+m[6]*d[1]+m[10]*d[2]];
 const nrm=o=>[2*(o.x*o.y-o.w*o.z),1-2*(o.x*o.x+o.z*o.z),2*(o.y*o.z+o.w*o.x)];
-const VEIL=[0,.12,.24,.38];let veil=(()=>{const v=ls.get('veil');return v===null?1:(parseInt(v)||0)})();
-const say=m=>{note=m;noteT=performance.now()};
-function addPt(q,k){if(closed){say('Medida cerrada: usa Atrás para editar');return}P.push([q[0],q[1],q[2],k]);saveM()}
-
-// punto sin superficie detectada en ese pixel: plano detectado antes, o distancia estimada
+function addQ(q,k){if(Q.length>=2)Q=[];Q.push({p:q,k});if(Q.length===2&&(Q[0].k===2||k===2))say('Punto estimado (~): distancia poco confiable')}
 function fallback(o){const ro=o.ray.o,d=o.ray.d;
   if(lastPl){const n=lastPl.n,dn=d[0]*n[0]+d[1]*n[1]+d[2]*n[2];
     if(Math.abs(dn)>.08){const t=((lastPl.p[0]-ro[0])*n[0]+(lastPl.p[1]-ro[1])*n[1]+(lastPl.p[2]-ro[2])*n[2])/dn;
-      if(t>.1&&t<15){addPt([ro[0]+d[0]*t,ro[1]+d[1]*t,ro[2]+d[2]*t],1);say('Punto sobre el último plano detectado');return}}}
-  addPt([ro[0]+d[0]*lastDist,ro[1]+d[1]*lastDist,ro[2]+d[2]*lastDist],2);
-  say('Punto estimado (~): no hay superficie detectada, la distancia es aproximada')}
+      if(t>.1&&t<15){addQ([ro[0]+d[0]*t,ro[1]+d[1]*t,ro[2]+d[2]*t],1);return}}}
+  addQ([ro[0]+d[0]*lastDist,ro[1]+d[1]*lastDist,ro[2]+d[2]*lastDist],2)}
 function tapAt(px,py){
   const dv=dirView(view,px,py),c=view.transform.position,o={ray:{o:[c.x,c.y,c.z],d:rotV(view.transform.matrix,dv)},f:0,src:null};
-  let opt={space:vs,offsetRay:new XRRay({x:0,y:0,z:0,w:1},{x:dv[0],y:dv[1],z:dv[2],w:0}),entityTypes:['plane','point']};
+  const opt={space:vs,offsetRay:new XRRay({x:0,y:0,z:0,w:1},{x:dv[0],y:dv[1],z:dv[2],w:0}),entityTypes:['plane','point']};
   session.requestHitTestSource(opt).then(x=>{o.src=x;pend.push(o)}).catch(()=>fallback(o))}
 
 function onFrame(t,frame){
   session.requestAnimationFrame(onFrame);
-  const pose=frame.getViewerPose(ref);if(!pose)return;
-  gl.bindFramebuffer(gl.FRAMEBUFFER,session.renderState.baseLayer.framebuffer);
-  gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  view=pose.views[0];hit=null;
-  const hr=frame.getHitTestResults(hitSrc);
-  if(hr.length){const hp=hr[0].getPose(ref);if(hp){const q=hp.transform.position,c=view.transform.position;
-    hit=[q.x,q.y,q.z];lastPl={p:hit.slice(),n:nrm(hp.transform.orientation)};lastDist=Math.hypot(q.x-c.x,q.y-c.y,q.z-c.z)}}
-  pend=pend.filter(o=>{
-    const r=frame.getHitTestResults(o.src);
-    if(r.length){const hp=r[0].getPose(ref);if(hp){const q=hp.transform.position;
-      addPt([q.x,q.y,q.z],0);lastPl={p:[q.x,q.y,q.z],n:nrm(hp.transform.orientation)};o.src.cancel();return false}}
-    if(++o.f>10){o.src.cancel();fallback(o);return false}
-    return true});
-  draw(view);
+  try{
+    const pose=frame.getViewerPose(ref);if(!pose)return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,session.renderState.baseLayer.framebuffer);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    view=pose.views[0];hit=null;
+    const hr=frame.getHitTestResults(hitSrc);
+    if(hr.length){const hp=hr[0].getPose(ref);if(hp){const q=hp.transform.position,c=view.transform.position;
+      hit=[q.x,q.y,q.z];lastPl={p:hit.slice(),n:nrm(hp.transform.orientation)};lastDist=Math.hypot(q.x-c.x,q.y-c.y,q.z-c.z)}}
+    pend=pend.filter(o=>{
+      const r=frame.getHitTestResults(o.src);
+      if(r.length){const hp=r[0].getPose(ref);if(hp){const q=hp.transform.position;
+        addQ([q.x,q.y,q.z],0);lastPl={p:[q.x,q.y,q.z],n:nrm(hp.transform.orientation)};o.src.cancel();return false}}
+      if(++o.f>10){o.src.cancel();fallback(o);return false}
+      return true});
+    fr++;if(t-fT>1000){fps=fr;fr=0;fT=t}
+    draw(view,t);
+  }catch(e){setHud('Error: '+e.message)}
 }
+function setHud(s){const n=performance.now();if(s!==lastHud&&n-hudT>250){$('hud').textContent=s;lastHud=s;hudT=n}}
 function draw(v){
-  const dpr=devicePixelRatio||1;W=innerWidth;H=innerHeight;
-  if($('ov').width!==Math.round(W*dpr)){$('ov').width=Math.round(W*dpr);$('ov').height=Math.round(H*dpr)}
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  W=innerWidth;H=innerHeight;const c=$('ov');if(c.width!==W||c.height!==H){c.width=W;c.height=H}
+  ctx.clearRect(0,0,W,H);
   if(VEIL[veil]){ctx.fillStyle='rgba(255,255,255,'+VEIL[veil]+')';ctx.fillRect(0,0,W,H)}
-  ctx.lineWidth=3;ctx.font='bold 16px system-ui';ctx.textAlign='center';
-  const tx=(t,x,y)=>{ctx.lineWidth=4;ctx.strokeStyle='rgba(20,33,31,.9)';ctx.strokeText(t,x,y);ctx.fillStyle='#fff';ctx.fillText(t,x,y);ctx.lineWidth=3};
-  const S=P.map(p=>pr(v,p));
-  segs().forEach(([i,j])=>{if(!S[i]||!S[j])return;
-    ctx.strokeStyle='rgba(20,33,31,.85)';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(...S[i]);ctx.lineTo(...S[j]);ctx.stroke();
-    ctx.strokeStyle='#FF7A2F';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(...S[i]);ctx.lineTo(...S[j]);ctx.stroke();
-    tx(fmt(d3(P[i],P[j])*K),(S[i][0]+S[j][0])/2,(S[i][1]+S[j][1])/2-8)});
-  S.forEach((s,i)=>{if(!s)return;const k=P[i][3]||0;
-    ctx.beginPath();ctx.arc(s[0],s[1],8,0,7);ctx.fillStyle=k===2?'#fff':'#FF7A2F';ctx.fill();
-    ctx.strokeStyle=k===1?'#FFD166':(k===2?'#FF7A2F':'#14211F');ctx.lineWidth=3;ctx.stroke();
-    tx((i+1)+(k===2?' ~':''),s[0],s[1]-16)});
-  let live='';
+  ctx.font='bold 16px system-ui';ctx.textAlign='center';
+  const tx=(s,x,y)=>{ctx.lineWidth=4;ctx.strokeStyle='rgba(20,33,31,.9)';ctx.strokeText(s,x,y);ctx.fillStyle='#fff';ctx.fillText(s,x,y)};
+  const S=Q.map(q=>pr(v,q.p));let live='';
+  if(S.length===2&&S[0]&&S[1]){
+    ctx.strokeStyle='rgba(20,33,31,.85)';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(...S[0]);ctx.lineTo(...S[1]);ctx.stroke();
+    ctx.strokeStyle='#FF7A2F';ctx.lineWidth=3;ctx.stroke();
+    tx(fmt(d3(Q[0].p,Q[1].p)*K),(S[0][0]+S[1][0])/2,(S[0][1]+S[1][1])/2-10)}
+  S.forEach((s,i)=>{if(!s)return;const k=Q[i].k;ctx.beginPath();ctx.arc(s[0],s[1],8,0,7);ctx.fillStyle=k===2?'#fff':'#FF7A2F';ctx.fill();
+    ctx.strokeStyle=k===1?'#FFD166':(k===2?'#FF7A2F':'#14211F');ctx.lineWidth=3;ctx.stroke();tx((i+1)+(k===2?' ~':''),s[0],s[1]-16)});
   if(hit){const h=pr(v,hit);
     if(h){ctx.strokeStyle='#4CC38A';ctx.lineWidth=3;ctx.beginPath();ctx.arc(h[0],h[1],16,0,7);ctx.stroke();
-      if(P.length&&!closed&&S[P.length-1]){ctx.setLineDash([8,8]);ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(...S[P.length-1]);ctx.lineTo(...h);ctx.stroke();ctx.setLineDash([]);
-        live=' · hasta el aro: '+fmt(d3(P[P.length-1],hit)*K)}}}
+      if(Q.length===1&&S[0]){ctx.setLineDash([8,8]);ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(...S[0]);ctx.lineTo(...h);ctx.stroke();ctx.setLineDash([]);
+        live=' · '+fmt(d3(Q[0].p,hit)*K)}}}
+  const ins=Q.length===0?'Toca el primer extremo':Q.length===1?'Toca el segundo extremo'+live:'Medida: '+fmt(d3(Q[0].p,Q[1].p)*K);
   const n=performance.now()-noteT<3500?' · '+note:'';
-  $('hud').textContent=(hit?'Superficie detectada':'Toca la pantalla para marcar')+' · Puntos: '+P.length+live+(closed?' · Cerrado':'')+n;
+  setHud((hit?'Superficie detectada · ':'Sin superficie · ')+ins+n+' · '+fps+' fps');
 }
-
-$('tap').addEventListener('pointerup',e=>{if(view&&!closed)tapAt(e.clientX,e.clientY);else if(closed)say('Medida cerrada: usa Atrás para editar')});
-$('mk').onclick=()=>{if(!view)return;if(hit)addPt(hit,0);else tapAt(W/2,H/2)};
-$('bk').onclick=()=>{if(closed)closed=false;else P.pop();saveM()};
-$('cl').onclick=()=>{if(P.length>=3){closed=true;saveM()}};
+$('tap').addEventListener('pointerup',e=>{if(view)tapAt(e.clientX,e.clientY)});
+$('rp').onclick=()=>{Q=[]};
 $('br').onclick=()=>{veil=(veil+1)%VEIL.length;ls.set('veil',veil)};
+$('us').onclick=()=>{if(Q.length<2){say('Marca los dos extremos');return}use=true;session&&session.end()};
 $('ex').onclick=()=>session&&session.end();
 
 $('go').onclick=async()=>{
-  P=[];closed=false;saveM();pend=[];lastPl=null;lastDist=1.5;view=null;$('ar').style.display='block';
+  Q=[];pend=[];lastPl=null;lastDist=1.5;view=null;use=false;$('ar').style.display='block';
   try{
     session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('ar')}});
     const cv=document.createElement('canvas');gl=cv.getContext('webgl',{xrCompatible:true,alpha:true});
@@ -152,52 +141,15 @@ $('go').onclick=async()=>{
     ref=await session.requestReferenceSpace('local');
     vs=await session.requestReferenceSpace('viewer');
     try{hitSrc=await session.requestHitTestSource({space:vs,entityTypes:['plane','point']})}catch(e){hitSrc=await session.requestHitTestSource({space:vs})}
-    session.addEventListener('end',()=>{$('ar').style.display='none';hitSrc=null;showRes()});
+    session.addEventListener('end',()=>{
+      $('ar').style.display='none';hitSrc=null;
+      if(use&&M&&Q.length===2){ls.set('res',JSON.stringify({k:M.k,i:M.i,raw:d3(Q[0].p,Q[1].p),est:Q.some(q=>q.k===2)}));ls.set('pend','');location.href='plano.html';return}
+      const r=$('res');
+      if(Q.length===2){r.hidden=false;r.innerHTML='<b>Medida: '+fmt(d3(Q[0].p,Q[1].p)*K)+'</b><div class="mut">Valor sin calibrar: '+fmt(d3(Q[0].p,Q[1].p))+(Q.some(q=>q.k===2)?' · con puntos estimados':'')+'</div>'}
+      else r.hidden=true});
     session.requestAnimationFrame(onFrame);
   }catch(e){$('ar').style.display='none';alert('No se pudo iniciar AR: '+e.message)}
 };
-
-// resultados
-function showRes(){
-  const el=$('res');if(!P.length){el.hidden=true;return}
-  el.hidden=false;const S=segs();let per=0;
-  const rows=S.map(([i,j])=>{const d=d3(P[i],P[j]),h=P[j][1]-P[i][1],pl=Math.hypot(P[j][0]-P[i][0],P[j][2]-P[i][2]);per+=d*K;
-    return '<div class="seg"><b>'+(i+1)+' → '+(j+1)+'</b>: '+fmt(d*K)+'<div class="mut">en planta '+fmt(pl*K)+' · desnivel '+fmt(Math.abs(h*K))+((P[i][3]>0||P[j][3]>0)?' · '+((P[i][3]===2||P[j][3]===2)?'distancia estimada':'sobre plano asumido'):'')+'</div></div>'}).join('');
-  el.innerHTML='<b>Resultados</b>'+(rows||'<div class="mut">Marca al menos 2 puntos.</div>')+
-   (closed?'<div class="seg"><b>Perímetro</b>: '+fmt(per)+'<br><b>Área en planta</b>: '+(area()*K*K).toFixed(3)+' m²</div>':'')+
-   '<div class="seg mut">Factor de calibración: '+K.toFixed(4)+(K===1?' (sin calibrar)':'')+'</div>'+
-   (S.length?'<div class="row"><select id="cs">'+S.map(([i,j],n)=>'<option value="'+n+'">Tramo '+(i+1)+' → '+(j+1)+'</option>').join('')+'</select><input id="cr" inputmode="decimal" placeholder="Medida real (m)"></div>'+
-   '<div class="row"><button id="cb">Calibrar con este tramo</button><button id="cz">Quitar calibración</button></div>':'')+
-   '<div class="row"><select id="unit"><option value="1">DXF en metros</option><option value="100">DXF en centímetros</option><option value="1000">DXF en milímetros</option></select></div>'+
-   '<div class="row"><button id="dxf">Exportar DXF</button><button id="csv">Exportar CSV</button></div>';
-  if($('cb')){
-    $('cb').onclick=()=>{const [a,b]=S[+$('cs').value],real=parseFloat($('cr').value.replace(',','.')),raw=d3(P[a],P[b]);
-      if(real>0&&raw>0){K=real/raw;ls.set('K',K);showRes()}else alert('Escribe la medida real del tramo en metros')};
-    $('cz').onclick=()=>{K=1;ls.set('K',1);showRes()};
-  }
-  $('csv').onclick=()=>{const o=P[0];dl('medicion_'+stamp()+'.csv','Punto,X_m,Y_m,Z_m\n'+P.map((p,i)=>(i+1)+','+loc(p,o).map(v=>v.toFixed(4)).join(',')).join('\n'),'text/csv')};
-  $('dxf').onclick=exportDXF;
-}
-const loc=(p,o)=>[(p[0]-o[0])*K,-(p[2]-o[2])*K,(p[1]-o[1])*K]; // X derecha, Y profundidad, Z altura
-const stamp=()=>new Date().toISOString().slice(0,16).replace(/[-:T]/g,'');
-function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove()}
-function exportDXF(){
-  const u=+$('unit').value,o=P[0],L=[],g=(c,v)=>L.push(String(c),String(v)),f=n=>(n*u).toFixed(3);
-  g(0,'SECTION');g(2,'TABLES');
-  g(0,'TABLE');g(2,'LTYPE');g(70,1);g(0,'LTYPE');g(2,'CONTINUOUS');g(70,0);g(3,'Solid line');g(72,65);g(73,0);g(40,0);g(0,'ENDTAB');
-  g(0,'TABLE');g(2,'LAYER');g(70,3);
-  [['MEDIDA',3],['PUNTOS',1],['COTAS',7]].forEach(([n,c])=>{g(0,'LAYER');g(2,n);g(70,0);g(62,c);g(6,'CONTINUOUS')});
-  g(0,'ENDTAB');g(0,'ENDSEC');g(0,'SECTION');g(2,'ENTITIES');
-  const C=P.map(p=>loc(p,o));
-  if(C.length>1){g(0,'POLYLINE');g(8,'MEDIDA');g(66,1);g(70,closed?9:8);
-    C.forEach(c=>{g(0,'VERTEX');g(8,'MEDIDA');g(10,f(c[0]));g(20,f(c[1]));g(30,f(c[2]));g(70,32)});g(0,'SEQEND');g(8,'MEDIDA')}
-  C.forEach(c=>{g(0,'POINT');g(8,'PUNTOS');g(10,f(c[0]));g(20,f(c[1]));g(30,f(c[2]))});
-  segs().forEach(([i,j])=>{const a=C[i],b=C[j];
-    g(0,'TEXT');g(8,'COTAS');g(10,f((a[0]+b[0])/2));g(20,f((a[1]+b[1])/2));g(30,f((a[2]+b[2])/2));g(40,(0.05*u).toFixed(3));g(1,(d3(P[i],P[j])*K).toFixed(3)+' m')});
-  g(0,'ENDSEC');g(0,'EOF');
-  dl('medicion_'+stamp()+'.dxf',L.join('\r\n'),'application/dxf');
-}
-showRes();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
 </body>
