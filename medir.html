@@ -24,9 +24,10 @@ button:disabled{opacity:.5}
 .seg:first-of-type{border-top:0}
 #ar{display:none;position:fixed;inset:0;color:#fff;font-family:system-ui,sans-serif}
 #ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#hud{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(20,33,31,.72);font-size:16px}
-#bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 10px calc(env(safe-area-inset-bottom) + 12px);background:rgba(20,33,31,.72)}
-#bar button{color:#fff;border-color:#fff;padding:14px 4px;font-size:15px}
+#tap{position:absolute;inset:0;z-index:1}
+#hud{z-index:2;pointer-events:none;position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(20,33,31,.45);font-size:15px}
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;padding:8px 8px calc(env(safe-area-inset-bottom) + 10px);background:rgba(20,33,31,.45);z-index:3}
+#bar button{color:#fff;border-color:#fff;padding:13px 2px;font-size:14px;background:rgba(20,33,31,.6)}
 #bar #mk{background:var(--acc);border-color:var(--acc);flex:2;font-size:18px}
 </style>
 </head>
@@ -38,7 +39,7 @@ button:disabled{opacity:.5}
 <div class="card">
   <div id="sup" class="mut">Comprobando compatibilidad…</div>
   <div class="row"><button class="main" id="go" disabled>Iniciar medición</button></div>
-  <div class="mut">Mueve el teléfono despacio frente a la superficie hasta que aparezca el aro verde. Apunta a puntos con textura (bordes, vetas, esquinas); las paredes lisas y blancas fallan. Toca Marcar en cada esquina.</div>
+  <div class="mut">Mueve el teléfono despacio frente a la superficie un par de segundos. Luego toca la pantalla justo donde quieres cada punto (esquinas, bordes). No tienes que esperar al aro verde. El botón Marcar pone un punto en el centro y Brillo aclara la imagen.</div>
 </div>
 
 <div class="card" id="res" hidden></div>
@@ -46,9 +47,9 @@ button:disabled{opacity:.5}
 </main>
 
 <div id="ar">
-  <canvas id="ov"></canvas>
+  <canvas id="ov"></canvas><div id="tap"></div>
   <div id="hud">Mueve el teléfono despacio…</div>
-  <div id="bar"><button id="mk">Marcar</button><button id="bk">Deshacer</button><button id="cl">Cerrar</button><button id="ex">Salir</button></div>
+  <div id="bar"><button id="mk">Marcar</button><button id="bk">Atrás</button><button id="cl">Cerrar</button><button id="br">Brillo</button><button id="ex">Salir</button></div>
 </div>
 
 <script>
@@ -56,7 +57,7 @@ const $=id=>document.getElementById(id);
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 let K=parseFloat(ls.get('K'))||1,P=[],closed=false;
 try{const m=JSON.parse(ls.get('med')||'null');if(m){P=m.P;closed=m.closed}}catch(e){}
-let session,gl,ref,hitSrc,hit=null,W=0,H=0;
+let session,gl,ref,vs,hitSrc,hit=null,view=null,W=0,H=0,pend=[],lastPl=null,lastDist=1.5,note='',noteT=0;
 const ctx=$('ov').getContext('2d');
 const d3=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 const fmt=d=>d>=1?d.toFixed(3)+' m':(d*100).toFixed(1)+' cm';
@@ -69,53 +70,88 @@ const area=()=>{let a=0;for(let i=0;i<P.length;i++){const p=P[i],q=P[(i+1)%P.len
  $('sup').innerHTML=ok?'<span class="ok">Tu teléfono es compatible con AR en Chrome.</span>':'<span class="bad">AR no disponible. Revisa: Chrome actualizado, "Servicios de Google Play para RA" instalado y actualizado en Play Store, y abrir esta página por https.</span>';
  $('go').disabled=!ok})();
 
-// proyección 3D -> pantalla
+// geometría
 const mv=(M,a)=>[0,1,2,3].map(i=>M[i]*a[0]+M[4+i]*a[1]+M[8+i]*a[2]+M[12+i]*a[3]);
 function pr(v,p){const c=mv(v.projectionMatrix,mv(v.transform.inverse.matrix,[p[0],p[1],p[2],1]));
   if(c[3]<=0)return null;return[(c[0]/c[3]*.5+.5)*W,(1-(c[1]/c[3]*.5+.5))*H]}
+function dirView(v,px,py){const M=v.projectionMatrix,nx=px/W*2-1,ny=1-py/H*2;
+  const x=(nx+M[8])/M[0],y=(ny+M[9])/M[5],l=Math.hypot(x,y,1);return[x/l,y/l,-1/l]}
+const rotV=(m,d)=>[m[0]*d[0]+m[4]*d[1]+m[8]*d[2],m[1]*d[0]+m[5]*d[1]+m[9]*d[2],m[2]*d[0]+m[6]*d[1]+m[10]*d[2]];
+const nrm=o=>[2*(o.x*o.y-o.w*o.z),1-2*(o.x*o.x+o.z*o.z),2*(o.y*o.z+o.w*o.x)];
+const VEIL=[0,.12,.24,.38];let veil=(()=>{const v=ls.get('veil');return v===null?1:(parseInt(v)||0)})();
+const say=m=>{note=m;noteT=performance.now()};
+function addPt(q,k){if(closed){say('Medida cerrada: usa Atrás para editar');return}P.push([q[0],q[1],q[2],k]);saveM()}
+
+// punto sin superficie detectada en ese pixel: plano detectado antes, o distancia estimada
+function fallback(o){const ro=o.ray.o,d=o.ray.d;
+  if(lastPl){const n=lastPl.n,dn=d[0]*n[0]+d[1]*n[1]+d[2]*n[2];
+    if(Math.abs(dn)>.08){const t=((lastPl.p[0]-ro[0])*n[0]+(lastPl.p[1]-ro[1])*n[1]+(lastPl.p[2]-ro[2])*n[2])/dn;
+      if(t>.1&&t<15){addPt([ro[0]+d[0]*t,ro[1]+d[1]*t,ro[2]+d[2]*t],1);say('Punto sobre el último plano detectado');return}}}
+  addPt([ro[0]+d[0]*lastDist,ro[1]+d[1]*lastDist,ro[2]+d[2]*lastDist],2);
+  say('Punto estimado (~): no hay superficie detectada, la distancia es aproximada')}
+function tapAt(px,py){
+  const dv=dirView(view,px,py),c=view.transform.position,o={ray:{o:[c.x,c.y,c.z],d:rotV(view.transform.matrix,dv)},f:0,src:null};
+  let opt={space:vs,offsetRay:new XRRay({x:0,y:0,z:0,w:1},{x:dv[0],y:dv[1],z:dv[2],w:0}),entityTypes:['plane','point']};
+  session.requestHitTestSource(opt).then(x=>{o.src=x;pend.push(o)}).catch(()=>fallback(o))}
 
 function onFrame(t,frame){
   session.requestAnimationFrame(onFrame);
   const pose=frame.getViewerPose(ref);if(!pose)return;
   gl.bindFramebuffer(gl.FRAMEBUFFER,session.renderState.baseLayer.framebuffer);
   gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-  hit=null;const hr=frame.getHitTestResults(hitSrc);
-  if(hr.length){const hp=hr[0].getPose(ref);if(hp){const q=hp.transform.position;hit=[q.x,q.y,q.z]}}
-  draw(pose.views[0]);
+  view=pose.views[0];hit=null;
+  const hr=frame.getHitTestResults(hitSrc);
+  if(hr.length){const hp=hr[0].getPose(ref);if(hp){const q=hp.transform.position,c=view.transform.position;
+    hit=[q.x,q.y,q.z];lastPl={p:hit.slice(),n:nrm(hp.transform.orientation)};lastDist=Math.hypot(q.x-c.x,q.y-c.y,q.z-c.z)}}
+  pend=pend.filter(o=>{
+    const r=frame.getHitTestResults(o.src);
+    if(r.length){const hp=r[0].getPose(ref);if(hp){const q=hp.transform.position;
+      addPt([q.x,q.y,q.z],0);lastPl={p:[q.x,q.y,q.z],n:nrm(hp.transform.orientation)};o.src.cancel();return false}}
+    if(++o.f>10){o.src.cancel();fallback(o);return false}
+    return true});
+  draw(view);
 }
 function draw(v){
   const dpr=devicePixelRatio||1;W=innerWidth;H=innerHeight;
   if($('ov').width!==Math.round(W*dpr)){$('ov').width=Math.round(W*dpr);$('ov').height=Math.round(H*dpr)}
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  if(VEIL[veil]){ctx.fillStyle='rgba(255,255,255,'+VEIL[veil]+')';ctx.fillRect(0,0,W,H)}
   ctx.lineWidth=3;ctx.font='bold 16px system-ui';ctx.textAlign='center';
+  const tx=(t,x,y)=>{ctx.lineWidth=4;ctx.strokeStyle='rgba(20,33,31,.9)';ctx.strokeText(t,x,y);ctx.fillStyle='#fff';ctx.fillText(t,x,y);ctx.lineWidth=3};
   const S=P.map(p=>pr(v,p));
-  const label=(a,b,txt)=>{if(!a||!b)return;const x=(a[0]+b[0])/2,y=(a[1]+b[1])/2;const w=ctx.measureText(txt).width+12;
-    ctx.fillStyle='rgba(20,33,31,.85)';ctx.fillRect(x-w/2,y-13,w,24);ctx.fillStyle='#fff';ctx.fillText(txt,x,y+5)};
-  segs().forEach(([i,j])=>{if(!S[i]||!S[j])return;ctx.strokeStyle='#E8590C';ctx.beginPath();ctx.moveTo(...S[i]);ctx.lineTo(...S[j]);ctx.stroke();label(S[i],S[j],fmt(d3(P[i],P[j])*K))});
-  S.forEach((s,i)=>{if(!s)return;ctx.fillStyle='#E8590C';ctx.beginPath();ctx.arc(s[0],s[1],7,0,7);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.lineWidth=3;
-    ctx.fillStyle='#fff';ctx.fillText(i+1,s[0],s[1]-14)});
+  segs().forEach(([i,j])=>{if(!S[i]||!S[j])return;
+    ctx.strokeStyle='rgba(20,33,31,.85)';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(...S[i]);ctx.lineTo(...S[j]);ctx.stroke();
+    ctx.strokeStyle='#FF7A2F';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(...S[i]);ctx.lineTo(...S[j]);ctx.stroke();
+    tx(fmt(d3(P[i],P[j])*K),(S[i][0]+S[j][0])/2,(S[i][1]+S[j][1])/2-8)});
+  S.forEach((s,i)=>{if(!s)return;const k=P[i][3]||0;
+    ctx.beginPath();ctx.arc(s[0],s[1],8,0,7);ctx.fillStyle=k===2?'#fff':'#FF7A2F';ctx.fill();
+    ctx.strokeStyle=k===1?'#FFD166':(k===2?'#FF7A2F':'#14211F');ctx.lineWidth=3;ctx.stroke();
+    tx((i+1)+(k===2?' ~':''),s[0],s[1]-16)});
   let live='';
   if(hit){const h=pr(v,hit);
-    if(h){ctx.strokeStyle='#4CC38A';ctx.beginPath();ctx.arc(h[0],h[1],16,0,7);ctx.stroke();ctx.beginPath();ctx.arc(h[0],h[1],3,0,7);ctx.fillStyle='#4CC38A';ctx.fill();
+    if(h){ctx.strokeStyle='#4CC38A';ctx.lineWidth=3;ctx.beginPath();ctx.arc(h[0],h[1],16,0,7);ctx.stroke();
       if(P.length&&!closed&&S[P.length-1]){ctx.setLineDash([8,8]);ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(...S[P.length-1]);ctx.lineTo(...h);ctx.stroke();ctx.setLineDash([]);
-        const d=d3(P[P.length-1],hit)*K;live=' · hasta el aro: '+fmt(d)}}
-  }else{ctx.strokeStyle='rgba(255,255,255,.6)';ctx.beginPath();ctx.arc(W/2,H/2,16,0,7);ctx.stroke()}
-  $('hud').textContent=(hit?'Superficie detectada':'Buscando superficie… mueve el teléfono despacio')+' · Puntos: '+P.length+live+(closed?' · Cerrado':'');
+        live=' · hasta el aro: '+fmt(d3(P[P.length-1],hit)*K)}}}
+  const n=performance.now()-noteT<3500?' · '+note:'';
+  $('hud').textContent=(hit?'Superficie detectada':'Toca la pantalla para marcar')+' · Puntos: '+P.length+live+(closed?' · Cerrado':'')+n;
 }
 
-$('mk').onclick=()=>{if(!hit){$('hud').textContent='Aún no hay superficie detectada';return}if(closed)return;P.push(hit.slice());saveM()};
+$('tap').addEventListener('pointerup',e=>{if(view&&!closed)tapAt(e.clientX,e.clientY);else if(closed)say('Medida cerrada: usa Atrás para editar')});
+$('mk').onclick=()=>{if(!view)return;if(hit)addPt(hit,0);else tapAt(W/2,H/2)};
 $('bk').onclick=()=>{if(closed)closed=false;else P.pop();saveM()};
 $('cl').onclick=()=>{if(P.length>=3){closed=true;saveM()}};
+$('br').onclick=()=>{veil=(veil+1)%VEIL.length;ls.set('veil',veil)};
 $('ex').onclick=()=>session&&session.end();
 
 $('go').onclick=async()=>{
-  P=[];closed=false;saveM();$('ar').style.display='block';
+  P=[];closed=false;saveM();pend=[];lastPl=null;lastDist=1.5;view=null;$('ar').style.display='block';
   try{
     session=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('ar')}});
     const cv=document.createElement('canvas');gl=cv.getContext('webgl',{xrCompatible:true,alpha:true});
     session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl)});
     ref=await session.requestReferenceSpace('local');
-    hitSrc=await session.requestHitTestSource({space:await session.requestReferenceSpace('viewer')});
+    vs=await session.requestReferenceSpace('viewer');
+    try{hitSrc=await session.requestHitTestSource({space:vs,entityTypes:['plane','point']})}catch(e){hitSrc=await session.requestHitTestSource({space:vs})}
     session.addEventListener('end',()=>{$('ar').style.display='none';hitSrc=null;showRes()});
     session.requestAnimationFrame(onFrame);
   }catch(e){$('ar').style.display='none';alert('No se pudo iniciar AR: '+e.message)}
@@ -126,7 +162,7 @@ function showRes(){
   const el=$('res');if(!P.length){el.hidden=true;return}
   el.hidden=false;const S=segs();let per=0;
   const rows=S.map(([i,j])=>{const d=d3(P[i],P[j]),h=P[j][1]-P[i][1],pl=Math.hypot(P[j][0]-P[i][0],P[j][2]-P[i][2]);per+=d*K;
-    return '<div class="seg"><b>'+(i+1)+' → '+(j+1)+'</b>: '+fmt(d*K)+'<div class="mut">en planta '+fmt(pl*K)+' · desnivel '+fmt(Math.abs(h*K))+'</div></div>'}).join('');
+    return '<div class="seg"><b>'+(i+1)+' → '+(j+1)+'</b>: '+fmt(d*K)+'<div class="mut">en planta '+fmt(pl*K)+' · desnivel '+fmt(Math.abs(h*K))+((P[i][3]>0||P[j][3]>0)?' · '+((P[i][3]===2||P[j][3]===2)?'distancia estimada':'sobre plano asumido'):'')+'</div></div>'}).join('');
   el.innerHTML='<b>Resultados</b>'+(rows||'<div class="mut">Marca al menos 2 puntos.</div>')+
    (closed?'<div class="seg"><b>Perímetro</b>: '+fmt(per)+'<br><b>Área en planta</b>: '+(area()*K*K).toFixed(3)+' m²</div>':'')+
    '<div class="seg mut">Factor de calibración: '+K.toFixed(4)+(K===1?' (sin calibrar)':'')+'</div>'+
